@@ -11,6 +11,10 @@
 
 Use `node SCRIPT doctor --json` to check public discovery and, when a key is configured, MCP connectivity. Use `recommend` or `recommend_models` with output requirements and reference counts. For example, `node SCRIPT recommend --task image-to-video --input '{"aspectRatio":"9:16","duration":5,"referenceImages":1}' --json`. Recommendations describe capabilities and current observations. Confirm actual inputs with `plan` or `prepare_generation`.
 
+## Quick generation
+
+`node SCRIPT image -p "PROMPT" --max-cost-usd 0.05 --out ./poster.png` and `node SCRIPT video -p "PROMPT" [--image FILE] --max-cost-usd 0.60 --out ./clip.mp4` pick a model from the [short menu](menus.md), quote, submit inside the ceiling, poll, and save the file in one command. Add `--model 1-5` or `--model 1-7` (or a menu name such as `kling`) to choose explicitly, `--image` for a reference or start frame, and `--json` for `{model, taskId, status, files, outputs, cost, error}`. Without `--max-cost-usd` or `I2V_MAX_COST_USD` they stop at the quote.
+
 ## Each operation
 
 Use `node SCRIPT doc MODEL --schema` for machine-readable constraints. Use `node SCRIPT doc MODEL --locale zh` for Chinese Markdown. For `plan`, supply exactly one of `--input`, `--input-file` and `--stdin` to quote or run. With input JSON files, store model parameters such as the prompt and reference URL directly in the object.

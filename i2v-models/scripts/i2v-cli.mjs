@@ -28,7 +28,7 @@ import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 
-const VERSION = '1.2.1';
+const VERSION = '1.3.0';
 const DEFAULT_ORIGIN = 'https://i2v.ai';
 const SUBMISSION_TIMEOUT = 18_000;
 const MODEL_ID = /^[a-z0-9][a-z0-9._-]{0,127}$/i;
@@ -924,13 +924,16 @@ async function callLocal(name, args, protocol) {
   if (name === 'create_task') {
     if (args.maxCredits !== undefined)
       throw invalid('Use a USD spending ceiling in maxCostUsd.');
+    if (args.callBackUrl !== undefined)
+      throw invalid(
+        'The local stdio MCP server does not accept callBackUrl. Use the remote MCP server or the REST API to register a webhook.'
+      );
     const {
       modelId,
       inputs,
       maxCostUsd,
       idempotencyKey,
       replay,
-      callBackUrl,
       autoFix,
       expectedRevision,
       recoveryScope,
@@ -944,7 +947,6 @@ async function callLocal(name, args, protocol) {
         maxCostUsd,
         idempotencyKey,
         replay,
-        callBackUrl,
         autoFix,
         expectedRevision,
         recoveryScope,
@@ -1074,12 +1076,174 @@ async function stdio() {
   });
 }
 
+const MENUS = {
+  image: [
+    {
+      number: 1,
+      name: 'Nano Banana Pro',
+      model: 'gemini-3-pro',
+      aliases: ['banana', '香蕉', 'pro', '默认', '效果最好'],
+    },
+    {
+      number: 2,
+      name: 'Nano Banana 2',
+      model: 'nanobanana-2',
+      aliases: ['banana 2', '香蕉2', '最快', '便宜'],
+    },
+    {
+      number: 3,
+      name: 'Seedream 5.0 Pro',
+      model: 'seedream-5.0-pro',
+      aliases: ['seedream', '即梦', '写实', '照片'],
+    },
+    {
+      number: 4,
+      name: 'GPT Image 2.6',
+      model: 'gpt-image-2.6',
+      aliases: ['gpt', 'gpt image', '改图'],
+    },
+    {
+      number: 5,
+      name: 'Midjourney',
+      model: 'midjourney',
+      aliases: ['mj', '悠船', '艺术', '风格化'],
+    },
+  ],
+  video: [
+    {
+      number: 1,
+      name: 'Seedance 2.0 Fast',
+      model: 'seedance-2-0-fast',
+      aliases: ['seedance', '快速', '默认'],
+    },
+    {
+      number: 2,
+      name: 'Seedance 2.5',
+      model: 'seedance2-5',
+      aliases: ['seedance 2.5', '最强', '长视频', '多模态'],
+    },
+    {
+      number: 3,
+      name: 'Kling v3.0 Pro',
+      model: 'official-kling-v3-0-pro',
+      aliases: ['kling', '可灵', '人物', '动作'],
+    },
+    {
+      number: 4,
+      name: 'Wan 3.0 Prime',
+      model: 'wan-3-0-pro',
+      aliases: ['wan', '万相', 'prime', '首尾帧'],
+    },
+    {
+      number: 5,
+      name: 'MiniMax H3',
+      model: 'minimax-h3',
+      aliases: ['minimax', '海螺', 'h3', '参考图'],
+    },
+    {
+      number: 6,
+      name: 'Google Veo 3.1',
+      model: 'google-veo3.1',
+      aliases: ['veo', '谷歌', '电影感'],
+    },
+    {
+      number: 7,
+      name: 'Wan 3.0',
+      model: 'wan-3-0',
+      aliases: ['wan 3', '批量'],
+    },
+  ],
+};
+
+function chooseMenu(kind, value) {
+  const menu = MENUS[kind];
+  if (value === undefined || String(value).trim() === '') return menu[0];
+  const raw = String(value).trim();
+  if (/^\d+$/.test(raw)) {
+    const entry = menu[Number(raw) - 1];
+    if (!entry)
+      throw invalid('Choose a menu number from 1 to ' + menu.length + '.');
+    return entry;
+  }
+  const query = raw.toLowerCase();
+  const entry = menu.find(
+    (item) =>
+      item.name.toLowerCase().includes(query) ||
+      item.aliases.some((alias) => alias.toLowerCase().includes(query))
+  );
+  if (!entry)
+    throw invalid(
+      'Unknown menu entry. Pass a number from 1 to ' + menu.length + ' or a menu name.'
+    );
+  return entry;
+}
+
+function quickInputs(kind, values) {
+  const prompt = values.prompt?.trim();
+  if (!prompt) throw invalid('Supply --prompt.');
+  const inputs = { prompt };
+  if (values['aspect-ratio']) inputs.aspectRatio = values['aspect-ratio'];
+  if (values.resolution) inputs.resolution = values.resolution;
+  if (kind === 'video' && values.duration !== undefined) {
+    const duration = Number(values.duration);
+    if (!Number.isFinite(duration) || duration <= 0)
+      throw invalid('--duration accepts a positive number of seconds.');
+    inputs.duration = duration;
+  }
+  if (values['generate-audio'] && values['no-audio'])
+    throw invalid('Choose --generate-audio or --no-audio.');
+  if (values['generate-audio']) inputs.generateAudio = true;
+  if (values['no-audio']) inputs.generateAudio = false;
+  return inputs;
+}
+
+function resultEnvelope(entry, task) {
+  const cost = task.cost ?? task.usage?.consumeMoney ?? null;
+  return {
+    model: entry.model,
+    name: entry.name,
+    taskId: task.taskId ?? null,
+    status: task.status ?? null,
+    files: task.saved ?? [],
+    outputs: (task.output ?? []).map((item) => item?.url).filter(Boolean),
+    cost: typeof cost === 'object' && cost !== null ? (cost.amount ?? cost) : cost,
+    error: task.error ?? null,
+  };
+}
+
+function resultText(entry, task) {
+  const envelope = resultEnvelope(entry, task);
+  const lines = envelope.files.map((path) => 'OUTPUT_FILE:' + path);
+  if (typeof envelope.cost === 'string' && envelope.cost)
+    lines.push('Cost: $' + envelope.cost);
+  if (envelope.status === 'fail')
+    lines.push('Task failed: ' + JSON.stringify(envelope.error));
+  if (lines.length) return lines.join('\n');
+  if (envelope.status === 'success')
+    return envelope.outputs.length
+      ? envelope.outputs.join('\n')
+      : JSON.stringify(envelope, null, 2);
+  return (
+    'Task ' +
+    (envelope.taskId ?? '') +
+    ' is ' +
+    (envelope.status ?? 'unknown') +
+    '. Run: i2v status ' +
+    (envelope.taskId ?? 'TASK_ID') +
+    ' --wait 120 --out ./result.png'
+  );
+}
+
 const HELP = `i2v.ai CLI ${VERSION} · Node.js 20+
 
   list [--type image|video] [--task CATEGORY] [--provider BRAND] [--q QUERY]
   doc MODEL [--schema] [--locale en|zh]
   price [QUERY]
   recommend [QUERY] [--task TYPE] [--model MODEL] [--input CONSTRAINTS_JSON]
+  image -p PROMPT [--model N|NAME] [--image FILE ...] [--aspect-ratio R] [--resolution R]
+            [--max-cost-usd USD] [--out FILE | --out-dir DIR] [--no-wait | --wait SECONDS]
+  video -p PROMPT [--model N|NAME] [--image FILE ...] [--duration SECONDS] [--aspect-ratio R]
+            [--resolution R] [--generate-audio | --no-audio] [--max-cost-usd USD]
   plan MODEL (--input JSON | --input-file FILE | --stdin) [--max-cost-usd USD]
   recover IDEMPOTENCY_KEY
   doctor
@@ -1093,6 +1257,7 @@ const HELP = `i2v.ai CLI ${VERSION} · Node.js 20+
   status TASK_ID [--wait SECONDS] [--out FILE | --out-dir EXISTING_DIR]
   mcp
 
+image and video quote first. Without --max-cost-usd (or I2V_MAX_COST_USD) they stop at the quote.
 Pass --json for structured results. Set I2V_API_KEY for account and task actions.
 I2V_MAX_COST_USD supplies a default spending ceiling.
 I2V_STATE_DIR overrides where local submission receipts are saved.
@@ -1115,6 +1280,13 @@ const flags = {
   'input-file': 'string',
   stdin: 'boolean',
   'content-type': 'string',
+  prompt: 'string',
+  image: 'string',
+  'aspect-ratio': 'string',
+  resolution: 'string',
+  duration: 'string',
+  'generate-audio': 'boolean',
+  'no-audio': 'boolean',
   'max-cost-usd': 'string',
   'idempotency-key': 'string',
   replay: 'boolean',
@@ -1123,6 +1295,7 @@ const flags = {
   out: 'string',
   'out-dir': 'string',
 };
+const SHORT = { prompt: 'p', model: 'm', out: 'o', image: 'i' };
 const inputFlags = ['input', 'input-file', 'stdin'];
 const outputFlags = ['wait', 'out', 'out-dir'];
 const commands = {
@@ -1130,6 +1303,39 @@ const commands = {
   doc: [1, 1, ['schema', 'locale']],
   price: [0, 1, []],
   recommend: [0, 1, ['task', 'model', ...inputFlags]],
+  image: [
+    0,
+    0,
+    [
+      'model',
+      'prompt',
+      'image',
+      'aspect-ratio',
+      'resolution',
+      ...outputFlags,
+      'max-cost-usd',
+      'idempotency-key',
+      'no-wait',
+    ],
+  ],
+  video: [
+    0,
+    0,
+    [
+      'model',
+      'prompt',
+      'image',
+      'duration',
+      'aspect-ratio',
+      'resolution',
+      'generate-audio',
+      'no-audio',
+      ...outputFlags,
+      'max-cost-usd',
+      'idempotency-key',
+      'no-wait',
+    ],
+  ],
   plan: [1, 1, [...inputFlags, 'max-cost-usd']],
   recover: [1, 1, []],
   doctor: [0, 0, []],
@@ -1203,7 +1409,12 @@ async function main() {
     throw invalid('Unknown command. See --help.');
   const [min, max, optionNames] = commands[command];
   const options = Object.fromEntries(
-    ['json', ...optionNames].map((name) => [name, { type: flags[name] }])
+    ['json', ...optionNames].map((name) => [
+      name,
+      name === 'image'
+        ? { type: 'string', multiple: true, short: SHORT.image }
+        : { type: flags[name], ...(SHORT[name] ? { short: SHORT[name] } : {}) },
+    ])
   );
   let parsed;
   try {
@@ -1259,6 +1470,78 @@ async function main() {
         ...(values.task ? { task: values.task } : {}),
         ...(values.model ? { modelId: values.model } : {}),
       });
+      break;
+    }
+    case 'image':
+    case 'video': {
+      const seconds = waitTime(values.wait, values['no-wait'] ? 0 : 300);
+      if (values['no-wait'] && values.wait !== undefined)
+        throw invalid('Choose --no-wait or --wait.');
+      if (!seconds && outputOptions(values.out, values['out-dir']))
+        throw invalid('Use status to download after --no-wait.');
+      await checkOutput(workspace, values.out, values['out-dir']);
+      const entry = chooseMenu(command, values.model);
+      const inputs = quickInputs(command, values);
+      const media = values.image ?? [];
+      if (media.length) {
+        const urls = [];
+        for (const item of media) {
+          if (/^https?:\/\//i.test(item)) {
+            urls.push(item);
+            continue;
+          }
+          const asset = await upload(item, workspace);
+          const url = asset?.url ?? asset?.assetUrl;
+          if (typeof url !== 'string')
+            throw new CliError(
+              'upload_failed',
+              'The upload returned no usable URL.'
+            );
+          urls.push(url);
+        }
+        if (command === 'image') inputs.imageUrls = urls;
+        else inputs.urls = urls.slice(0, 2);
+      }
+      const ceiling = values['max-cost-usd'] ?? process.env.I2V_MAX_COST_USD;
+      if (ceiling === undefined) {
+        const estimate = await quote(entry.model, inputs);
+        result = values.json
+          ? {
+              model: entry.model,
+              name: entry.name,
+              quote: estimate,
+              next: 'Add --max-cost-usd to submit within a ceiling.',
+            }
+          : entry.name +
+            ' · ' +
+            entry.model +
+            '\n' +
+            JSON.stringify(estimate.cost ?? estimate, null, 2) +
+            '\n加 --max-cost-usd <USD> 就会按报价上限提交。';
+        break;
+      }
+      const task = await submit(
+        {
+          modelId: entry.model,
+          inputs,
+          maxCostUsd: ceiling,
+          idempotencyKey: values['idempotency-key'] ?? randomUUID(),
+        },
+        undefined,
+        (key) => console.error('[i2v] Idempotency-Key: ' + key)
+      );
+      console.error('[i2v] Task: ' + task.taskId);
+      const settled = seconds
+        ? await saveOutputs(
+            await readTask(task.taskId, seconds),
+            workspace,
+            values.out,
+            values['out-dir']
+          )
+        : task;
+      result = values.json
+        ? resultEnvelope(entry, settled)
+        : resultText(entry, settled);
       break;
     }
     case 'plan':
