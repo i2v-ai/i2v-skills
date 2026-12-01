@@ -28,7 +28,7 @@ import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 
-const VERSION = '1.3.0';
+const VERSION = '1.3.1';
 const DEFAULT_ORIGIN = 'https://i2v.ai';
 const SUBMISSION_TIMEOUT = 18_000;
 const MODEL_ID = /^[a-z0-9][a-z0-9._-]{0,127}$/i;
@@ -157,7 +157,8 @@ async function api(
     if (!key)
       throw new CliError(
         'unauthorized',
-        'Set I2V_API_KEY in the environment that starts i2v.'
+        'Set I2V_API_KEY in the environment that starts i2v. Create a key at ' +
+          new URL('/me?section=api-keys', origin()).href
       );
     headers.Authorization = 'Bearer ' + key;
   }
@@ -725,6 +726,13 @@ async function doctor() {
     endpoint: origin(),
     catalogModels: models?.length ?? null,
     connection,
+    ...(connection.status === 'not_configured'
+      ? {
+          next:
+            'Set I2V_API_KEY to quote, submit and read your account. Create a key at ' +
+            new URL('/me?section=api-keys', origin()).href,
+        }
+      : {}),
     updates: {
       cli: versionReport(VERSION, release?.cliVersion),
       skill: versionReport(skillVersion, release?.skillVersion),
@@ -1517,7 +1525,7 @@ async function main() {
             entry.model +
             '\n' +
             JSON.stringify(estimate.cost ?? estimate, null, 2) +
-            '\n加 --max-cost-usd <USD> 就会按报价上限提交。';
+            '\nAdd --max-cost-usd <USD> to submit inside that ceiling.';
         break;
       }
       const task = await submit(
