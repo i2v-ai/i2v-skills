@@ -10,11 +10,11 @@ Skip the menu only when the user named a model themselves, said "same as last ti
 
 > 好的，先帮你挑个图片模型～
 >
-> 1. 🎨 **Nano Banana Pro** — 默认推荐，综合效果最好 — 约 $0.037/张
-> 2. ⚡ **Nano Banana 2** — 又快又便宜，出图量大时首选 — 约 $0.020/张
-> 3. 📷 **Seedream 5.0 Pro** — 写实照片感强，中文文字最稳 — 约 $0.051/张
-> 4. 🤖 **GPT Image 2.6** — 语义理解强，改图最稳，单价最低 — 约 $0.007/张
-> 5. 🎭 **Midjourney** — 风格化、艺术质感，仅支持文生图 — 约 $0.051/张
+> 1. 🎨 **Nano Banana Pro** — 默认推荐，综合效果最好 — 单张约 $0.039
+> 2. ⚡ **Nano Banana 2** — 又快又便宜，出图量大时首选 — 单张约 $0.021
+> 3. 📷 **Seedream 5.0 Pro** — 写实照片感强，中文文字最稳 — 单张约 $0.054
+> 4. 🤖 **GPT Image 2.6** — 语义理解强，改图最稳，单价最低 — 单张约 $0.007
+> 5. 🎭 **Midjourney** — 风格化、艺术质感，仅支持文生图 — 单张约 $0.054
 >
 > 回个数字就行～ 不选的话我默认用 🎨Nano Banana Pro。
 
@@ -32,13 +32,13 @@ When the user picks 5 and supplies a source image, say Midjourney does not edit 
 
 > 好的，先帮你挑个视频模型～
 >
-> 1. 🚀 **Seedance 2.0 Fast** — 默认推荐，速度与价格最均衡 — 约 $0.026/秒
-> 2. 🌱 **Seedance 2.5** — 效果最强，支持最长时长与多模态参考 — 约 $0.068/秒
-> 3. 🎯 **Kling v3.0 Pro** — 人物动作最自然，拍人选它 — 约 $0.017/秒
-> 4. 🎬 **Wan 3.0 Prime** — 首尾帧、参考视频、多模态都稳 — 约 $0.047/秒
-> 5. 🌊 **MiniMax H3** — 参考图一致性最好 — 约 $0.048/秒
-> 6. 🎥 **Google Veo 3.1** — 电影感强，单价最低，仅支持文生视频 — 约 $0.010/秒
-> 7. 💰 **Wan 3.0** — 全能但更便宜，适合批量出片 — 约 $0.035/秒
+> 1. 🚀 **Seedance 2.0 Fast** — 默认推荐，速度与价格最均衡 — 5 秒一条约 $0.23
+> 2. 🌱 **Seedance 2.5** — 效果最强，支持最长时长与多模态参考 — 5 秒一条约 $0.53
+> 3. 🎯 **Kling v3.0 Pro** — 人物动作最自然，拍人选它 — 4 秒一条约 $0.07，单条最便宜
+> 4. 🎬 **Wan 3.0 Prime** — 首尾帧、参考视频、多模态都稳 — 5 秒一条约 $0.97
+> 5. 🌊 **MiniMax H3** — 参考图一致性最好 — 5 秒一条约 $0.25
+> 6. 🎥 **Google Veo 3.1** — 电影感强，仅支持文生视频 — 8 秒一条约 $0.09
+> 7. 💰 **Wan 3.0** — 全能但更便宜，适合批量出片 — 5 秒一条约 $0.35
 >
 > 回个数字就行～ 不选的话我默认用 🚀Seedance 2.0 Fast。
 
@@ -68,7 +68,11 @@ Confirm the choice in one short line before spending: "好，用 Kling v3.0 Pro�
 
 ## Prices in the menu
 
-The amounts above are entry prices at the cheapest published configuration. They are orientation, not a promise. The authoritative number is the account quote from `plan` / `prepare_generation`, which also accounts for resolution, duration and audio. Quote first, then state the real amount.
+Image amounts are per image at the default 1K square output. Video amounts are the full price of one default-length clip — 5 seconds unless the model only offers a fixed shorter length (Kling v3.0 Pro renders 4 seconds by default) — at that model's default resolution and with audio on. That is why video numbers look much larger than a per-second rate: $0.23 is one finished clip, not one second.
+
+Never divide the video number back into a per-second rate and quote it that way. Settings change the total substantially: Seedance 2.0 Fast at 720p costs more than twice the 480p entry, and Wan 3.0 Prime at 1080p is roughly four times its 480p rate.
+
+The amounts are orientation, not a promise. The authoritative number is the account quote from `plan` / `prepare_generation` (or the `preparation` block that `estimate_cost` now returns), which reports the resolution, duration and audio actually being billed. Quote first, then state the real amount.
 
 ## Talking about models
 

@@ -28,7 +28,7 @@ import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 
-const VERSION = '1.3.1';
+const VERSION = '1.3.2';
 const DEFAULT_ORIGIN = 'https://i2v.ai';
 const SUBMISSION_TIMEOUT = 18_000;
 const MODEL_ID = /^[a-z0-9][a-z0-9._-]{0,127}$/i;
@@ -1163,7 +1163,8 @@ const MENUS = {
   ],
 };
 
-function chooseMenu(kind, value) {
+/** Resolve --model: a menu number, a menu name, or any published model ID. */
+async function chooseMenu(kind, value) {
   const menu = MENUS[kind];
   if (value === undefined || String(value).trim() === '') return menu[0];
   const raw = String(value).trim();
@@ -1174,16 +1175,26 @@ function chooseMenu(kind, value) {
     return entry;
   }
   const query = raw.toLowerCase();
-  const entry = menu.find(
+  const listed = menu.find(
     (item) =>
       item.name.toLowerCase().includes(query) ||
       item.aliases.some((alias) => alias.toLowerCase().includes(query))
   );
-  if (!entry)
-    throw invalid(
-      'Unknown menu entry. Pass a number from 1 to ' + menu.length + ' or a menu name.'
-    );
-  return entry;
+  if (listed) return listed;
+  // The short menu is a display layer, not an allowlist: keep every published model usable.
+  const models = await catalog({ type: kind });
+  const picked =
+    models.find((model) => model.id.toLowerCase() === query) ??
+    models.find((model) => model.slug?.toLowerCase() === query) ??
+    models.find((model) => model.name.toLowerCase() === query);
+  if (picked) return { name: picked.name, model: picked.id, offMenu: true };
+  throw invalid(
+    'Unknown model. Pass a menu number from 1 to ' +
+      menu.length +
+      ', a menu name, or a model ID from list --type ' +
+      kind +
+      '.'
+  );
 }
 
 function quickInputs(kind, values) {
@@ -1210,6 +1221,7 @@ function resultEnvelope(entry, task) {
   return {
     model: entry.model,
     name: entry.name,
+    ...(entry.offMenu ? { offMenu: true } : {}),
     taskId: task.taskId ?? null,
     status: task.status ?? null,
     files: task.saved ?? [],
@@ -1217,6 +1229,33 @@ function resultEnvelope(entry, task) {
     cost: typeof cost === 'object' && cost !== null ? (cost.amount ?? cost) : cost,
     error: task.error ?? null,
   };
+}
+
+/** Render the quote the same way the task result is rendered: what, with which settings, for how much. */
+function quoteText(entry, estimate) {
+  const cost =
+    typeof estimate.cost === 'object' && estimate.cost !== null
+      ? (estimate.cost.amount ?? estimate.cost)
+      : estimate.cost;
+  const prep = estimate.preparation ?? {};
+  const settings = [
+    prep.mode,
+    prep.aspectRatio,
+    prep.duration ? prep.duration + 's' : null,
+    prep.resolution,
+    prep.generateAudio === true ? 'audio' : null,
+    prep.referenceImages ? prep.referenceImages + ' reference image(s)' : null,
+  ].filter(Boolean);
+  return [
+    entry.name + ' · ' + entry.model,
+    settings.length ? settings.join(' · ') : null,
+    typeof cost === 'string' || typeof cost === 'number'
+      ? 'Cost: $' + cost
+      : JSON.stringify(cost ?? estimate, null, 2),
+    'Add --max-cost-usd <USD> to submit inside that ceiling.',
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
 function resultText(entry, task) {
@@ -1488,7 +1527,7 @@ async function main() {
       if (!seconds && outputOptions(values.out, values['out-dir']))
         throw invalid('Use status to download after --no-wait.');
       await checkOutput(workspace, values.out, values['out-dir']);
-      const entry = chooseMenu(command, values.model);
+      const entry = await chooseMenu(command, values.model);
       const inputs = quickInputs(command, values);
       const media = values.image ?? [];
       if (media.length) {
@@ -1520,12 +1559,7 @@ async function main() {
               quote: estimate,
               next: 'Add --max-cost-usd to submit within a ceiling.',
             }
-          : entry.name +
-            ' · ' +
-            entry.model +
-            '\n' +
-            JSON.stringify(estimate.cost ?? estimate, null, 2) +
-            '\nAdd --max-cost-usd <USD> to submit inside that ceiling.';
+          : quoteText(entry, estimate);
         break;
       }
       const task = await submit(
